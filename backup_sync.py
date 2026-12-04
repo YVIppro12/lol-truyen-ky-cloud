@@ -146,10 +146,22 @@ def dump_via_mysql_cli(mysql_exe, out_sql_path):
     for db in GAME_DBS:
         parts.append(f"CREATE DATABASE IF NOT EXISTS `{db}` DEFAULT CHARACTER SET utf8;")
         parts.append(f"USE `{db}`;")
-        tbls = [x.strip() for x in run_q(f"SHOW TABLES FROM `{db}`;").splitlines() if x.strip()]
-        for tbl in tbls:
+        full_tbls = run_q(f"SHOW FULL TABLES FROM `{db}`;").splitlines()
+        base_tables = []
+        views = []
+        for line in full_tbls:
+            if not line.strip() or "\t" not in line:
+                continue
+            tname, ttype = line.split("\t", 1)
+            tname = tname.strip()
+            if ttype.strip().upper() == "VIEW":
+                views.append(tname)
+            else:
+                base_tables.append(tname)
+
+        for tbl in base_tables:
             ct = run_q(f"SHOW CREATE TABLE `{db}`.`{tbl}`;")
-            create_stmt = ct.split("\t", 1)[1].strip()
+            create_stmt = ct.split("\t")[1].strip()
             parts.append(f"DROP TABLE IF EXISTS `{tbl}`;")
             parts.append(create_stmt + ";")
 
@@ -178,6 +190,14 @@ def dump_via_mysql_cli(mysql_exe, out_sql_path):
                     for i in range(0, len(rows), 200):
                         chunk = ",".join(rows[i:i + 200])
                         parts.append(f"INSERT INTO `{tbl}` ({cols_sql}) VALUES {chunk};")
+
+        for vw in views:
+            ct = run_q(f"SHOW CREATE VIEW `{db}`.`{vw}`;")
+            view_stmt = ct.split("\t")[1].strip()
+            view_stmt = re.sub(r"\s+DEFINER=`[^`]+`@`[^`]+`", "", view_stmt, flags=re.I)
+            view_stmt = re.sub(r"\s+SQL\s+SECURITY\s+DEFINER", "", view_stmt, flags=re.I)
+            parts.append(f"DROP VIEW IF EXISTS `{vw}`;")
+            parts.append(view_stmt + ";")
 
         procs_raw = run_q(f"SHOW PROCEDURE STATUS WHERE Db='{db}';").splitlines()
         for pline in procs_raw:
