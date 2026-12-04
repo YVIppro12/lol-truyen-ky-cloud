@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+export HOME=/home/user
+export WINEPREFIX=/home/user/.wine
+export WINEARCH=win32
+export WINEDEBUG=-all
+export WINEDLLOVERRIDES="msvcr100,msvcp100=n,b;mscoree,mshtml="
+export LANG=en_US.UTF-8
+unset DISPLAY || true
+
+mkdir -p /home/user/logs /home/user/mysqldata /home/user/TTYXServer
+rm -f /tmp/lol_ready
+
+on_shutdown() {
+  echo "=== [SIGTERM] Backup DB before container exit ==="
+  python3 /app/backup_sync.py dump-and-backup || true
+  wineserver -k 2>/dev/null || true
+  mysqladmin --socket=/tmp/mysqld.sock -uroot -p123456 shutdown 2>/dev/null || true
+  exit 0
+}
+trap on_shutdown SIGTERM SIGINT
+
+echo "=== [0/6] Starting Unified Proxy + WSS Bridge on 0.0.0.0:${PORT:-10000} ==="
+python3 /app/cloud_proxy.py > /home/user/logs/proxy.log 2>&1 &
+
+echo "=== [1/6] Checking/Downloading lol_server_bundle.tar.gz ==="
+if [ ! -d "/home/user/TTYXServer/Server" ] && [ -n "${HF_TOKEN:-}" ] && [ -n "${HF_REPO:-}" ]; then
+  python3 /app/backup_sync.py download-bundle /home/user/TTYXServer
+fi
+
+echo "=== [2/6] Starting MariaDB (512MB-tuned, non-root UID $(id -u)) ==="
+if [ ! -d "/home/user/mysqldata/mysql" ]; then
+  mysql_install_db --datadir=/home/user/mysqldata --auth-root-authentication-method=normal > /home/user/logs/mysql_init.log 2>&1
+fi
+
+mariadbd \
+  --datadir=/home/user/mysqldata \
+  --socket=/tmp/mysqld.sock \
+  --pid-file=/tmp/mysqld.pid \
+  --bind-address=127.0.0.1 \
+  --port=3306 \
+  --lower-case-table-names=1 \
+  --character-set-server=utf8 \
+  --collation-server=utf8_general_ci \
+  --skip-character-set-client-handshake \
+  --innodb-buffer-pool-size=4M \
+  --innodb-log-buffer-size=1M \
+  --key-buffer-size=1M \
+  --aria-pagecache-buffer-size=512K \
+  --tmp-table-size=2M \
+  --max-heap-table-size=2M \
+  --performance-schema=OFF \
+  --table-open-cache=64 \
+  --table-definition-cache=128 \
+  --thread-cache-size=4 \
+  --max-connections=40 \
+  --skip-innodb-adaptive-hash-index \
+  --innodb-read-io-threads=1 \
+  --innodb-write-io-threads=1 \
+  --innodb-purge-threads=1 \
+  --innodb-change-buffer-max-size=0 \
+  --query-cache-size=0 \
+  --query-cache-type=0 \
+  > /home/user/logs/mariadbd.log 2>&1 &
+
+for i in $(seq 1 30); do
+  if mysqladmin --socket=/tmp/mysqld.sock ping >/dev/null 2>&1; then
+    break
+  fi
+  sleep 1
+done
+
+mysql --socket=/tmp/mysqld.sock -uroot -e "
+  ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('123456');
+  CREATE USER IF NOT EXISTS 'root'@'127.0.0.1' IDENTIFIED VIA mysql_native_password USING PASSWORD('123456');
+  ALTER USER 'root'@'127.0.0.1' IDENTIFIED VIA mysql_native_password USING PASSWORD('123456');
+  GRANT ALL PRIVILEGES ON *.* TO 'root'@'127.0.0.1' WITH GRANT OPTION;
+  CREATE DATABASE IF NOT EXISTS hp_account_head DEFAULT CHARACTER SET utf8;
+  CREATE DATABASE IF NOT EXISTS hp_game_head DEFAULT CHARACTER SET utf8;
+  CREATE DATABASE IF NOT EXISTS hp_gm_head DEFAULT CHARACTER SET utf8;
+  CREATE DATABASE IF NOT EXISTS hp_log_head DEFAULT CHARACTER SET utf8;
+  FLUSH PRIVILEGES;
+" >/dev/null 2>&1 || true
+
+TBL_CNT=$(mysql -h127.0.0.1 -P3306 -uroot -p123456 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='hp_game_head';" 2>/dev/null || echo 0)
+if [ "${TBL_CNT:-0}" -lt 3 ] && [ -f "/home/user/TTYXServer/lol_db_seed.sql" ]; then
+  echo "Importing initial seed DB (lol_db_seed.sql)..."
+  mysql -h127.0.0.1 -P3306 -uroot -p123456 < /home/user/TTYXServer/lol_db_seed.sql
+fi
+
+echo "=== [3/6] Restoring latest backup DB from Hugging Face (if newer) ==="
+python3 /app/backup_sync.py restore-db || true
+
+echo "=== [4/6] Starting PHP CLI Web (:8080) & SePay/AntiCheat (:8088) ==="
+PHP_CLI_SERVER_WORKERS=2 php \
+  -d auto_prepend_file=/app/mysql_compat.php \
+  -d memory_limit=32M \
+  -S 127.0.0.1:8080 \
+  -t /home/user/TTYXServer/wwwroot \
+  > /home/user/logs/php.log 2>&1 &
+
+python3 /home/user/TTYXServer/lol_sepay_server.py > /home/user/logs/sepay.log 2>&1 &
+
+echo "=== [5/6] Tuning coreconfig.xml & Booting 5 Console Game Servers via Wine32 ==="
+if [ -d "/home/user/TTYXServer/Server" ]; then
+  python3 -c '
+import re
+p = "/home/user/TTYXServer/Server/coreconfig.xml"
+with open(p, "r", encoding="utf-8", errors="ignore") as f:
+    s = f.read()
+reps = [
+    ("SM-NMsgBuf", "4000000"),
+    ("LOG-NMsgBuf", "2000000"),
+    ("SM_DB_READING_THREAD_COUNT", "4"),
+    ("battle_thread_count", "2"),
+    ("sgw-max-user-count", "500"),
+    ("SM-MaxGuild", "100"),
+]
+for name, val in reps:
+    s = re.sub(rf"(<integer\s+name=\"{name}\"\s+value=\")\d+(\")", rf"\g<1>{val}\2", s)
+with open(p, "w", encoding="utf-8", errors="ignore") as f:
+    f.write(s)
+print("coreconfig.xml tuned for 512MB container.")
+'
+  for d in serverlog servermanager servermail servergateway serverbattle; do
+    cp -f /home/user/TTYXServer/Server/coreconfig.xml "/home/user/TTYXServer/Server/$d/coreconfig.xml" 2>/dev/null || true
+  done
+
+  if [ ! -f /home/user/.wine/system.reg ]; then
+    wineboot --init > /home/user/logs/wineboot.log 2>&1 || true
+  fi
+
+  (cd /home/user/TTYXServer/Server/serverlog && wine ../bin/hp_serverlog.exe > /home/user/logs/srv_log.log 2>&1) &
+  sleep 3
+  (cd /home/user/TTYXServer/Server/servermanager && wine ../bin/hp_servermanager.exe > /home/user/logs/srv_manager.log 2>&1) &
+  sleep 4
+  (cd /home/user/TTYXServer/Server/servermail && wine ../bin/hp_servermail.exe > /home/user/logs/srv_mail.log 2>&1) &
+  sleep 3
+  (cd /home/user/TTYXServer/Server/servergateway && wine ../bin/hp_servergateway.exe > /home/user/logs/srv_gateway.log 2>&1) &
+  sleep 3
+  (cd /home/user/TTYXServer/Server/serverbattle && wine ../bin/hp_serverbattle.exe > /home/user/logs/srv_battle.log 2>&1) &
+
+  for i in $(seq 1 45); do
+    if ss -lnt 2>/dev/null | grep -q ":8902 "; then
+      echo ">>> Game Gateway (:8902) READY after ${i}s!"
+      touch /tmp/lol_ready
+      break
+    fi
+    sleep 1
+  done
+
+  echo "--- Listening TCP Sockets ---"
+  ss -lnt || true
+  echo "--- Process Check (RSS KB) ---"
+  ps -eo pid,rss,comm --sort=-rss | head -n 25 || true
+fi
+
+echo "=== [6/6] Running DB Auto-Backup Daemon (every 10 min) ==="
+python3 /app/backup_sync.py daemon 600
