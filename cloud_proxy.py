@@ -245,7 +245,9 @@ class UnifiedHandler(BaseHTTPRequestHandler):
                 with open(log_path, "r", encoding="utf-8", errors="replace") as f:
                     lines = f.readlines()
                 bname = os.path.basename(log_path)
-                if len(lines) > 50 and (bname.startswith("srv_") or bname == "seed_import.log"):
+                if bname == "srv_mail.log":
+                    content = "".join(lines[-120:])
+                elif len(lines) > 50 and (bname.startswith("srv_") or bname == "seed_import.log"):
                     content = "".join(lines[:25]) + f"\n... ({len(lines) - 50} lines omitted) ...\n" + "".join(lines[-25:])
                 else:
                     content = "".join(lines[-30:])
@@ -422,9 +424,24 @@ class UnifiedHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
 
+    def _handle_root(self):
+        ready = os.path.exists(READY_FILE)
+        gw = probe_tcp(8902)
+        status_txt = "ONLINE" if (ready and gw) else "STARTING"
+        html = (
+            "<!doctype html><html><head><meta charset='utf-8'><title>LOL Truyen Ky Cloud</title></head>"
+            "<body style='font-family:sans-serif;background:#0f172a;color:#e2e8f0;padding:24px'>"
+            f"<h2>LOL Truyen Ky Online Cloud - {status_txt}</h2>"
+            f"<p>Gateway: {gw} | Ready: {ready} | Uptime: {int(time.time()-START_TS)}s</p>"
+            "<p><a style='color:#38bdf8' href='/health'>/health</a></p></body></html>"
+        )
+        self._send_bytes(200, "text/html; charset=utf-8", html)
+
     def do_GET(self):
         parsed = urllib.parse.urlsplit(self.path)
         path = parsed.path or "/"
+        if path == "/" and not parsed.query:
+            return self._handle_root()
         if path == "/health":
             return self._handle_health()
         if path == "/cloud_diag":
@@ -440,8 +457,13 @@ class UnifiedHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         parsed = urllib.parse.urlsplit(self.path)
-        if parsed.path == "/health":
+        path = parsed.path or "/"
+        if path == "/" and not parsed.query:
+            return self._handle_root()
+        if path == "/health":
             return self._handle_health()
+        if path == "/server_apk.xml":
+            return self._handle_server_xml(parsed)
         return self._proxy_http()
 
     def do_OPTIONS(self):
@@ -451,9 +473,33 @@ class UnifiedHandler(BaseHTTPRequestHandler):
 class ReusableThreadingHTTPServer(ThreadingHTTPServer):
     allow_reuse_address = True
     daemon_threads = True
+    request_queue_size = 128
+
+
+def start_keepalive_thread():
+    """Periodically ping external HTTPS /health every 8 min to keep Render Free warm."""
+    ext_url = (os.environ.get("RENDER_EXTERNAL_URL") or "").strip().rstrip("/")
+    if not ext_url:
+        return
+    target = ext_url + "/health"
+
+    def _loop():
+        import urllib.request
+        time.sleep(120)
+        while True:
+            try:
+                req = urllib.request.Request(target, headers={"User-Agent": "lol-keepalive/1.0"})
+                with urllib.request.urlopen(req, timeout=15) as r:
+                    _ = r.read(256)
+            except Exception:
+                pass
+            time.sleep(480)
+
+    threading.Thread(target=_loop, daemon=True).start()
 
 
 if __name__ == "__main__":
+    start_keepalive_thread()
     srv = ReusableThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), UnifiedHandler)
     print(f"[cloud_proxy] Listening on 0.0.0.0:{LISTEN_PORT}", flush=True)
     srv.serve_forever()
