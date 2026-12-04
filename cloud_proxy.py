@@ -98,6 +98,24 @@ def measure_cgroup_mem_mb():
     return None
 
 
+def measure_cgroup_stat_mb():
+    stats = {}
+    for path in ("/sys/fs/cgroup/memory.stat", "/sys/fs/cgroup/memory/memory.stat"):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                for line in f:
+                    parts = line.split()
+                    if len(parts) == 2 and parts[1].isdigit():
+                        k = parts[0]
+                        if k in ("anon", "file", "slab", "rss", "cache"):
+                            stats[k] = round(int(parts[1]) / (1024.0 * 1024.0), 1)
+            if stats:
+                return stats
+        except OSError:
+            continue
+    return stats
+
+
 def recv_exact(sock, n):
     buf = bytearray()
     while len(buf) < n:
@@ -171,6 +189,7 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _handle_health(self):
+        cg_stats = measure_cgroup_stat_mb()
         payload = {
             "ok": True,
             "ready": os.path.exists(READY_FILE),
@@ -180,6 +199,8 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             "php_8080": probe_tcp(8080),
             "sepay_8088": probe_tcp(8088),
             "cgroup_mem_mb": measure_cgroup_mem_mb(),
+            "cgroup_anon_mb": cg_stats.get("anon", cg_stats.get("rss")),
+            "cgroup_file_mb": cg_stats.get("file", cg_stats.get("cache")),
             "rss_total_mb": measure_rss_total_mb(),
             "uptime_s": int(time.time() - START_TS),
         }
@@ -203,6 +224,9 @@ class UnifiedHandler(BaseHTTPRequestHandler):
                 parts.append(f"{cg}: {val}{mb}")
             except OSError:
                 continue
+        cg_stat = measure_cgroup_stat_mb()
+        if cg_stat:
+            parts.append(f"memory.stat MB: anon={cg_stat.get('anon', cg_stat.get('rss'))} file={cg_stat.get('file', cg_stat.get('cache'))} slab={cg_stat.get('slab')}")
         parts.append("\n=== PROCESSES (RSS KB) ===")
         parts.append(run_cmd_capture(["ps", "-eo", "pid,ppid,rss,vsz,comm", "--sort=-rss"]))
         parts.append("=== LISTENING SOCKETS ===")
