@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Lightweight unified reverse proxy + RFC 6455 WebSocket-to-TCP bridge for LOL Truyen Ky on Render Free (512MB).
+Routes:
+  - GET /health              -> 200 OK JSON status & RAM/port probes
+  - GET /cloud_diag?key=...  -> ps, ss -lnt, meminfo, container logs
+  - GET /ws_game             -> WSS/WS tunnel <-> 127.0.0.1:8902 (hp_servergateway.exe)
+  - GET /server_apk.xml      -> LocalBridge XML (or raw XML with ?raw=1)
+  - /pay*, /anticheat*, /sepay*, /admin* -> 127.0.0.1:8088 (lol_sepay_server.py)
+  - All other paths          -> 127.0.0.1:8080 (php -S)
+"""
+import base64
+import glob
+import hashlib
+import http.client
+import json
+import os
+import socket
+import struct
+import subprocess
+import threading
+import time
+import urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+START_TS = time.time()
+LISTEN_PORT = int(os.environ.get("PORT", "10000"))
+READY_FILE = "/tmp/lol_ready"
+RAW_SERVER_XML = "/home/user/TTYXServer/wwwroot/server_apk.xml"
+WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+MAX_WS_FRAME = 4 * 1024 * 1024
+
+HOP_BY_HOP = {
+    "connection",
+    "keep-alive",
+    "proxy-authenticate",
+    "proxy-authorization",
+    "te",
+    "trailers",
+    "transfer-encoding",
+    "upgrade",
+}
+
+SEPAY_PREFIXES = ("/pay", "/anticheat", "/sepay", "/admin")
+
+LOCALBRIDGE_SERVER_XML = (
+    '<?xml version="1.0" encoding="utf-8" ?>\n'
+    "<root>\n"
+    '\t<r id="1" area="Server 1" name="LOL Truyen Ky" url="127.0.0.1" port="18902" state="1" '
+    'channel="dev" noticeUrl="http://127.0.0.1:18080/patch/notice.txt" '
+    'ucloginproxy="http://127.0.0.1:18080/loginproxy/login_query.php?sid=%s&amp;userId=%s&amp;centerType=%s" '
+    'patchproxy="http://127.0.0.1:18080/patch/patch4.xml"/>\n'
+    "</root>\n"
+)
+
+
+def probe_tcp(port, timeout=0.3):
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.settimeout(timeout)
+    try:
+        s.connect(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+    finally:
+        try:
+            s.close()
+        except OSError:
+            pass
+
+
+def measure_rss_total_mb():
+    total_kb = 0
+    for status_path in glob.glob("/proc/[0-9]*/status"):
+        try:
+            with open(status_path, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if line.startswith("VmRSS:"):
+                        parts = line.split()
+                        if len(parts) >= 2 and parts[1].isdigit():
+                            total_kb += int(parts[1])
+                        break
+        except OSError:
+            continue
+    return round(total_kb / 1024.0, 1)
+
+
+def recv_exact(sock, n):
+    buf = bytearray()
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise EOFError("socket closed")
+        buf.extend(chunk)
+    return bytes(buf)
+
+
+def build_ws_frame(opcode, payload):
+    length = len(payload)
+    first_byte = 0x80 | (opcode & 0x0F)
+    if length < 126:
+        header = struct.pack("!BB", first_byte, length)
+    elif length < 65536:
+        header = struct.pack("!BBH", first_byte, 126, length)
+    else:
+        header = struct.pack("!BBQ", first_byte, 127, length)
+    return header + payload
+
+
+def read_ws_frame(sock):
+    b1, b2 = recv_exact(sock, 2)
+    fin = (b1 >> 7) & 1
+    opcode = b1 & 0x0F
+    masked = (b2 >> 7) & 1
+    length = b2 & 0x7F
+    if length == 126:
+        (length,) = struct.unpack("!H", recv_exact(sock, 2))
+    elif length == 127:
+        (length,) = struct.unpack("!Q", recv_exact(sock, 8))
+    if length > MAX_WS_FRAME:
+        raise ValueError(f"WS frame too large: {length}")
+    mask_key = recv_exact(sock, 4) if masked else b""
+    payload = recv_exact(sock, length) if length else b""
+    if masked and length:
+        unmasked = bytearray(length)
+        for i, b in enumerate(payload):
+            unmasked[i] = b ^ mask_key[i & 3]
+        payload = bytes(unmasked)
+    return fin, opcode, payload
+
+
+def run_cmd_capture(cmd):
+    try:
+        return subprocess.check_output(cmd, stderr=subprocess.STDOUT, text=True, timeout=5)
+    except Exception as e:
+        return f"<error: {e}>\n"
+
+
+class UnifiedHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        # Keep stdout quiet in production except errors
+        pass
+
+    def _send_bytes(self, status, content_type, body, extra_headers=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
+        self.end_headers()
+        if self.command != "HEAD" and body:
+            self.wfile.write(body)
+
+    def _handle_health(self):
+        payload = {
+            "ok": True,
+            "ready": os.path.exists(READY_FILE),
+            "gateway_8902": probe_tcp(8902),
+            "php_8080": probe_tcp(8080),
+            "sepay_8088": probe_tcp(8088),
+            "rss_total_mb": measure_rss_total_mb(),
+            "uptime_s": int(time.time() - START_TS),
+        }
+        self._send_bytes(200, "application/json; charset=utf-8", json.dumps(payload))
+
+    def _handle_diag(self, parsed):
+        qs = urllib.parse.parse_qs(parsed.query)
+        key = (qs.get("key") or [""])[0]
+        expected = os.environ.get("SEPAY_SECRET", "LOL_SEPAY_2026")
+        if key != expected:
+            self._send_bytes(403, "text/plain; charset=utf-8", "Forbidden\n")
+            return
+
+        parts = []
+        parts.append("=== PROCESSES (RSS KB) ===")
+        parts.append(run_cmd_capture(["ps", "-eo", "pid,ppid,rss,vsz,comm", "--sort=-rss"]))
+        parts.append("=== LISTENING SOCKETS ===")
+        parts.append(run_cmd_capture(["ss", "-lnt"]))
+        parts.append("=== /proc/meminfo (top 12) ===")
+        try:
+            with open("/proc/meminfo", "r", encoding="utf-8", errors="ignore") as f:
+                lines = [next(f, "") for _ in range(12)]
+            parts.append("".join(lines))
+        except OSError as e:
+            parts.append(f"<error: {e}>\n")
+
+        parts.append("=== LOG TAILS ===")
+        for log_path in sorted(glob.glob("/home/user/logs/*.log")):
+            try:
+                with open(log_path, "r", encoding="utf-8", errors="replace") as f:
+                    tail = f.readlines()[-30:]
+                parts.append(f"--- {log_path} ---\n" + "".join(tail))
+            except OSError as e:
+                parts.append(f"--- {log_path} (err: {e}) ---\n")
+
+        self._send_bytes(200, "text/plain; charset=utf-8", "\n".join(parts))
+
+    def _handle_server_xml(self, parsed):
+        qs = urllib.parse.parse_qs(parsed.query)
+        if qs.get("raw") == ["1"] and os.path.isfile(RAW_SERVER_XML):
+            with open(RAW_SERVER_XML, "rb") as f:
+                self._send_bytes(200, "application/xml; charset=utf-8", f.read())
+            return
+        self._send_bytes(200, "application/xml; charset=utf-8", LOCALBRIDGE_SERVER_XML)
+
+    def _handle_ws_game(self):
+        ws_key = self.headers.get("Sec-WebSocket-Key", "").strip()
+        if not ws_key:
+            self._send_bytes(400, "text/plain; charset=utf-8", "Missing Sec-WebSocket-Key\n")
+            return
+
+        tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        tcp_sock.settimeout(5.0)
+        try:
+            tcp_sock.connect(("127.0.0.1", 8902))
+            tcp_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            tcp_sock.settimeout(None)
+        except OSError:
+            try:
+                tcp_sock.close()
+            except OSError:
+                pass
+            self._send_bytes(503, "text/plain; charset=utf-8", "Game gateway :8902 unavailable\n")
+            return
+
+        accept_val = base64.b64encode(hashlib.sha1((ws_key + WS_MAGIC).encode("ascii")).digest()).decode("ascii")
+        handshake = (
+            "HTTP/1.1 101 Switching Protocols\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Accept: {accept_val}\r\n"
+            "\r\n"
+        ).encode("ascii")
+
+        ws_sock = self.connection
+        ws_sock.settimeout(None)
+        try:
+            ws_sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+        ws_sock.sendall(handshake)
+        self.close_connection = True
+
+        stop_event = threading.Event()
+        ws_write_lock = threading.Lock()
+
+        def close_both():
+            stop_event.set()
+            for s in (tcp_sock, ws_sock):
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+                try:
+                    s.close()
+                except OSError:
+                    pass
+
+        def ws_to_tcp():
+            try:
+                while not stop_event.is_set():
+                    _, opcode, payload = read_ws_frame(ws_sock)
+                    if opcode in (0x0, 0x1, 0x2):
+                        if payload:
+                            tcp_sock.sendall(payload)
+                    elif opcode == 0x8:
+                        with ws_write_lock:
+                            try:
+                                ws_sock.sendall(build_ws_frame(0x8, b""))
+                            except OSError:
+                                pass
+                        break
+                    elif opcode == 0x9:
+                        with ws_write_lock:
+                            ws_sock.sendall(build_ws_frame(0xA, payload))
+                    elif opcode == 0xA:
+                        continue
+            except Exception:
+                pass
+            finally:
+                close_both()
+
+        def tcp_to_ws():
+            try:
+                while not stop_event.is_set():
+                    data = tcp_sock.recv(16384)
+                    if not data:
+                        break
+                    frame = build_ws_frame(0x2, data)
+                    with ws_write_lock:
+                        ws_sock.sendall(frame)
+            except Exception:
+                pass
+            finally:
+                close_both()
+
+        t1 = threading.Thread(target=ws_to_tcp, daemon=True)
+        t2 = threading.Thread(target=tcp_to_ws, daemon=True)
+        t1.start()
+        t2.start()
+        t1.join()
+        t2.join()
+
+    def _proxy_http(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path or "/"
+        target_port = 8088 if path.startswith(SEPAY_PREFIXES) else 8080
+
+        body = b""
+        cl = self.headers.get("Content-Length")
+        if cl and cl.isdigit():
+            length = int(cl)
+            if length > 0:
+                body = self.rfile.read(length)
+
+        fwd_headers = {}
+        for k, v in self.headers.items():
+            kl = k.lower()
+            if kl in HOP_BY_HOP or kl == "content-length":
+                continue
+            fwd_headers[k] = v
+        fwd_headers["Connection"] = "close"
+        fwd_headers.setdefault("X-Forwarded-For", self.client_address[0])
+        if body:
+            fwd_headers["Content-Length"] = str(len(body))
+
+        target_path = path + (f"?{parsed.query}" if parsed.query else "")
+        conn = None
+        try:
+            conn = http.client.HTTPConnection("127.0.0.1", target_port, timeout=30)
+            conn.request(self.command, target_path, body=body if body else None, headers=fwd_headers)
+            resp = conn.getresponse()
+            resp_body = resp.read()
+            self.send_response(resp.status, resp.reason)
+            for k, v in resp.getheaders():
+                kl = k.lower()
+                if kl in HOP_BY_HOP or kl == "content-length":
+                    continue
+                self.send_header(k, v)
+            self.send_header("Content-Length", str(len(resp_body)))
+            self.end_headers()
+            if self.command != "HEAD" and resp_body:
+                self.wfile.write(resp_body)
+        except Exception as e:
+            self._send_bytes(503, "text/plain; charset=utf-8", f"Backend :{target_port} unavailable ({e})\n")
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+    def do_GET(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        path = parsed.path or "/"
+        if path == "/health":
+            return self._handle_health()
+        if path == "/cloud_diag":
+            return self._handle_diag(parsed)
+        if path == "/ws_game" and self.headers.get("Upgrade", "").lower() == "websocket":
+            return self._handle_ws_game()
+        if path == "/server_apk.xml":
+            return self._handle_server_xml(parsed)
+        return self._proxy_http()
+
+    def do_POST(self):
+        return self._proxy_http()
+
+    def do_HEAD(self):
+        parsed = urllib.parse.urlsplit(self.path)
+        if parsed.path == "/health":
+            return self._handle_health()
+        return self._proxy_http()
+
+    def do_OPTIONS(self):
+        return self._proxy_http()
+
+
+class ReusableThreadingHTTPServer(ThreadingHTTPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+if __name__ == "__main__":
+    srv = ReusableThreadingHTTPServer(("0.0.0.0", LISTEN_PORT), UnifiedHandler)
+    print(f"[cloud_proxy] Listening on 0.0.0.0:{LISTEN_PORT}", flush=True)
+    srv.serve_forever()
