@@ -21,7 +21,7 @@ on_shutdown() {
 }
 trap on_shutdown SIGTERM SIGINT
 
-echo "=== [0/6] Starting Unified Proxy + WSS Bridge on 0.0.0.0:${PORT:-10000} ==="
+echo "=== [0/6] Starting Unified Proxy + WSS Bridge on 0.0.0.0:${PORT:-7860} ==="
 python3 /app/cloud_proxy.py > /home/user/logs/proxy.log 2>&1 &
 
 echo "=== [1/6] Checking/Downloading lol_server_bundle.tar.gz ==="
@@ -29,7 +29,35 @@ if [ ! -d "/home/user/TTYXServer/Server" ] && [ -n "${HF_TOKEN:-}" ] && [ -n "${
   python3 /app/backup_sync.py download-bundle /home/user/TTYXServer
 fi
 
-echo "=== [2/6] Starting MariaDB (512MB-tuned, non-root UID $(id -u)) ==="
+MEM_MB=$(python3 -c '
+import os
+lim = None
+for p in ("/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+    try:
+        v = open(p).read().strip()
+        if v.isdigit() and int(v) < (1 << 50):
+            lim = int(v) // (1024 * 1024)
+            break
+    except Exception:
+        pass
+if lim is None:
+    try:
+        for line in open("/proc/meminfo"):
+            if line.startswith("MemTotal:"):
+                lim = int(line.split()[1]) // 1024
+                break
+    except Exception:
+        lim = 512
+print(lim or 512)
+')
+echo "=== Detected container RAM limit: ${MEM_MB} MB ==="
+if [ "${MEM_MB:-512}" -ge 2000 ]; then
+  DB_BP="64M"; DB_LB="8M"; DB_KB="8M"; DB_TMP="16M"; DB_TOC="256"; DB_MC="100"; PHP_MEM="64M"; HIGH_MEM=1
+else
+  DB_BP="6M"; DB_LB="1M"; DB_KB="512K"; DB_TMP="1M"; DB_TOC="64"; DB_MC="40"; PHP_MEM="24M"; HIGH_MEM=0
+fi
+
+echo "=== [2/6] Starting MariaDB (BP=${DB_BP}, MaxConn=${DB_MC}, non-root UID $(id -u)) ==="
 if [ ! -d "/home/user/mysqldata/mysql" ]; then
   if command -v mariadb-install-db >/dev/null 2>&1; then
     mariadb-install-db --datadir=/home/user/mysqldata --auth-root-authentication-method=normal > /home/user/logs/mysql_init.log 2>&1
@@ -48,17 +76,17 @@ mariadbd \
   --character-set-server=utf8 \
   --collation-server=utf8_general_ci \
   --skip-character-set-client-handshake \
-  --innodb-buffer-pool-size=6M \
-  --innodb-log-buffer-size=1M \
-  --key-buffer-size=512K \
-  --aria-pagecache-buffer-size=512K \
-  --tmp-table-size=1M \
-  --max-heap-table-size=1M \
+  --innodb-buffer-pool-size="${DB_BP}" \
+  --innodb-log-buffer-size="${DB_LB}" \
+  --key-buffer-size="${DB_KB}" \
+  --aria-pagecache-buffer-size="${DB_KB}" \
+  --tmp-table-size="${DB_TMP}" \
+  --max-heap-table-size="${DB_TMP}" \
   --performance-schema=OFF \
-  --table-open-cache=64 \
+  --table-open-cache="${DB_TOC}" \
   --table-definition-cache=400 \
-  --thread-cache-size=4 \
-  --max-connections=25 \
+  --thread-cache-size=8 \
+  --max-connections="${DB_MC}" \
   > /home/user/logs/mariadbd.log 2>&1 &
 
 MARIADB_OK=0
@@ -108,38 +136,50 @@ if [ "${FINAL_GAME_TBL:-0}" -ge 30 ] && [ -f "/home/user/TTYXServer/lol_db_seed.
   rm -f /home/user/TTYXServer/lol_db_seed.sql
 fi
 
-echo "=== [4/6] Starting PHP CLI Web (:8080) & SePay/AntiCheat (:8088) ==="
+echo "=== [4/6] Starting PHP CLI Web (:8080, mem=${PHP_MEM}) & SePay/AntiCheat (:8088) ==="
 php \
   -d auto_prepend_file=/app/mysql_compat.php \
-  -d memory_limit=24M \
+  -d memory_limit="${PHP_MEM}" \
   -S 127.0.0.1:8080 \
   -t /home/user/TTYXServer/wwwroot \
   > /home/user/logs/php.log 2>&1 &
 
 python3 /home/user/TTYXServer/lol_sepay_server.py > /home/user/logs/sepay.log 2>&1 &
 
-echo "=== [5/6] Tuning coreconfig.xml & Booting 5 Console Game Servers via Wine32 ==="
+echo "=== [5/6] Tuning coreconfig.xml (HIGH_MEM=${HIGH_MEM}) & Booting 5 Console Game Servers via Wine32 ==="
 if [ -d "/home/user/TTYXServer/Server" ]; then
-  python3 -c '
-import re
+  HIGH_MEM="${HIGH_MEM}" python3 -c '
+import os, re
 p = "/home/user/TTYXServer/Server/coreconfig.xml"
 with open(p, "r", encoding="utf-8", errors="ignore") as f:
     s = f.read()
-reps = [
-    ("SM-NMsgBuf", "2000000"),
-    ("LOG-NMsgBuf", "1000000"),
-    ("SM_DB_READING_THREAD_COUNT", "2"),
-    ("battle_thread_count", "2"),
-    ("sgw-max-user-count", "500"),
-    ("SM-MaxGuild", "100"),
-    ("CompIONetInfoPool", "64"),
-    ("CompIOSendPool", "64"),
-]
+if os.environ.get("HIGH_MEM") == "1":
+    reps = [
+        ("SM-NMsgBuf", "10000000"),
+        ("LOG-NMsgBuf", "4000000"),
+        ("SM_DB_READING_THREAD_COUNT", "4"),
+        ("battle_thread_count", "4"),
+        ("sgw-max-user-count", "1000"),
+        ("SM-MaxGuild", "500"),
+        ("CompIONetInfoPool", "256"),
+        ("CompIOSendPool", "256"),
+    ]
+else:
+    reps = [
+        ("SM-NMsgBuf", "2000000"),
+        ("LOG-NMsgBuf", "1000000"),
+        ("SM_DB_READING_THREAD_COUNT", "2"),
+        ("battle_thread_count", "2"),
+        ("sgw-max-user-count", "500"),
+        ("SM-MaxGuild", "100"),
+        ("CompIONetInfoPool", "64"),
+        ("CompIOSendPool", "64"),
+    ]
 for name, val in reps:
     s = re.sub(rf"(<integer\s+name=\"{name}\"\s+value=\")\d+(\")", rf"\g<1>{val}\2", s)
 with open(p, "w", encoding="utf-8", errors="ignore") as f:
     f.write(s)
-print("coreconfig.xml tuned for 512MB container.")
+print("coreconfig.xml tuned for HIGH_MEM=" + os.environ.get("HIGH_MEM", "0"))
 '
   for d in serverlog servermanager servermail servergateway serverbattle; do
     cp -f /home/user/TTYXServer/Server/coreconfig.xml "/home/user/TTYXServer/Server/$d/coreconfig.xml" 2>/dev/null || true
