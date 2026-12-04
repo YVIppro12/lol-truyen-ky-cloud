@@ -87,6 +87,7 @@ mysql --socket=/tmp/mysqld.sock -uroot -e "
   CREATE DATABASE IF NOT EXISTS hp_game_head DEFAULT CHARACTER SET utf8;
   CREATE DATABASE IF NOT EXISTS hp_gm_head DEFAULT CHARACTER SET utf8;
   CREATE DATABASE IF NOT EXISTS hp_log_head DEFAULT CHARACTER SET utf8;
+  CREATE DATABASE IF NOT EXISTS hp_mall_head DEFAULT CHARACTER SET utf8;
   FLUSH PRIVILEGES;
 " >/dev/null 2>&1 || true
 
@@ -101,11 +102,13 @@ fi
 
 echo "=== [3/6] Restoring latest backup DB from Hugging Face (if newer) ==="
 python3 /app/backup_sync.py restore-db || true
+TBL_CNT_AFTER=$(mysql -h127.0.0.1 -P3306 -uroot -p123456 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='hp_game_head';" 2>/dev/null || echo 0)
+echo "hp_game_head table count: ${TBL_CNT_AFTER:-0}"
 
 echo "=== [4/6] Starting PHP CLI Web (:8080) & SePay/AntiCheat (:8088) ==="
-PHP_CLI_SERVER_WORKERS=2 php \
+php \
   -d auto_prepend_file=/app/mysql_compat.php \
-  -d memory_limit=32M \
+  -d memory_limit=24M \
   -S 127.0.0.1:8080 \
   -t /home/user/TTYXServer/wwwroot \
   > /home/user/logs/php.log 2>&1 &
@@ -135,6 +138,9 @@ print("coreconfig.xml tuned for 512MB container.")
 '
   for d in serverlog servermanager servermail servergateway serverbattle; do
     cp -f /home/user/TTYXServer/Server/coreconfig.xml "/home/user/TTYXServer/Server/$d/coreconfig.xml" 2>/dev/null || true
+    if [ -d "/home/user/TTYXServer/Server/$d/config" ]; then
+      cp -f /home/user/TTYXServer/Server/coreconfig.xml "/home/user/TTYXServer/Server/$d/config/coreconfig.xml" 2>/dev/null || true
+    fi
   done
 
   if [ ! -f /home/user/.wine/system.reg ]; then
@@ -142,9 +148,9 @@ print("coreconfig.xml tuned for 512MB container.")
   fi
 
   (cd /home/user/TTYXServer/Server/serverlog && wine ../bin/hp_serverlog.exe > /home/user/logs/srv_log.log 2>&1) &
-  sleep 3
-  (cd /home/user/TTYXServer/Server/servermanager && wine ../bin/hp_servermanager.exe > /home/user/logs/srv_manager.log 2>&1) &
   sleep 4
+  (cd /home/user/TTYXServer/Server/servermanager && wine ../bin/hp_servermanager.exe > /home/user/logs/srv_manager.log 2>&1) &
+  sleep 6
   (cd /home/user/TTYXServer/Server/servermail && wine ../bin/hp_servermail.exe > /home/user/logs/srv_mail.log 2>&1) &
   sleep 3
   (cd /home/user/TTYXServer/Server/servergateway && wine ../bin/hp_servergateway.exe > /home/user/logs/srv_gateway.log 2>&1) &
@@ -166,5 +172,8 @@ print("coreconfig.xml tuned for 512MB container.")
   ps -eo pid,rss,comm --sort=-rss | head -n 25 || true
 fi
 
-echo "=== [6/6] Running DB Auto-Backup Daemon (every 10 min) ==="
-python3 /app/backup_sync.py daemon 600
+echo "=== [6/6] Running DB Auto-Backup Loop (every 10 min, 0 MB idle) ==="
+while true; do
+  sleep 600
+  python3 /app/backup_sync.py dump-and-backup || true
+done
