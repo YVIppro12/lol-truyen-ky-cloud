@@ -178,7 +178,7 @@ def dump_via_mysql_cli(mysql_exe, out_sql_path):
                 col_names.append(f"`{cname}`")
                 dl = dtype.lower()
                 if "blob" in dl or "binary" in dl:
-                    exprs.append(f"IF(`{cname}` IS NULL,'NULL',CONCAT('0x',HEX(`{cname}`)))")
+                    exprs.append(f"IF(`{cname}` IS NULL,'NULL',IF(LENGTH(`{cname}`)=0,\"''\",CONCAT('0x',HEX(`{cname}`))))")
                 else:
                     exprs.append(f"QUOTE(`{cname}`)")
             if col_names:
@@ -250,8 +250,12 @@ def pack_bundle(ttyx_dir, out_tar_gz):
                 p = ttyx / item
                 if p.exists():
                     tf.add(str(p), arcname=item, filter=filter_fn)
-            for dll_name in ("msvcr100.dll", "msvcp100.dll"):
+            for dll_name in ("msvcr100.dll", "msvcp100.dll", "odbc32.dll", "odbcint.dll"):
                 dll_path = Path(r"C:\Windows\SysWOW64") / dll_name
+                if dll_path.exists():
+                    tf.add(str(dll_path), arcname=f"Server/bin/{dll_name}")
+            for dll_name in ("myodbc5.dll", "myodbc5S.dll"):
+                dll_path = Path(r"C:\Program Files (x86)\MySQL\Connector ODBC 5.1") / dll_name
                 if dll_path.exists():
                     tf.add(str(dll_path), arcname=f"Server/bin/{dll_name}")
             if dump_path.exists():
