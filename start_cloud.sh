@@ -31,7 +31,11 @@ fi
 
 echo "=== [2/6] Starting MariaDB (512MB-tuned, non-root UID $(id -u)) ==="
 if [ ! -d "/home/user/mysqldata/mysql" ]; then
-  mysql_install_db --datadir=/home/user/mysqldata --auth-root-authentication-method=normal > /home/user/logs/mysql_init.log 2>&1
+  if command -v mariadb-install-db >/dev/null 2>&1; then
+    mariadb-install-db --datadir=/home/user/mysqldata --auth-root-authentication-method=normal > /home/user/logs/mysql_init.log 2>&1
+  else
+    mysql_install_db --datadir=/home/user/mysqldata --auth-root-authentication-method=normal > /home/user/logs/mysql_init.log 2>&1
+  fi
 fi
 
 mariadbd \
@@ -55,13 +59,6 @@ mariadbd \
   --table-definition-cache=400 \
   --thread-cache-size=4 \
   --max-connections=40 \
-  --skip-innodb-adaptive-hash-index \
-  --innodb-read-io-threads=1 \
-  --innodb-write-io-threads=2 \
-  --innodb-purge-threads=1 \
-  --innodb-change-buffer-max-size=0 \
-  --query-cache-size=0 \
-  --query-cache-type=0 \
   > /home/user/logs/mariadbd.log 2>&1 &
 
 MARIADB_OK=0
