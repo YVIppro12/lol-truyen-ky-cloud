@@ -219,8 +219,13 @@ class UnifiedHandler(BaseHTTPRequestHandler):
         for log_path in sorted(glob.glob("/home/user/logs/*.log")):
             try:
                 with open(log_path, "r", encoding="utf-8", errors="replace") as f:
-                    tail = f.readlines()[-30:]
-                parts.append(f"--- {log_path} ---\n" + "".join(tail))
+                    lines = f.readlines()
+                bname = os.path.basename(log_path)
+                if len(lines) > 50 and (bname.startswith("srv_") or bname == "seed_import.log"):
+                    content = "".join(lines[:25]) + f"\n... ({len(lines) - 50} lines omitted) ...\n" + "".join(lines[-25:])
+                else:
+                    content = "".join(lines[-30:])
+                parts.append(f"--- {log_path} ---\n" + content)
             except OSError as e:
                 parts.append(f"--- {log_path} (err: {e}) ---\n")
 
