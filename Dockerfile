@@ -1,4 +1,4 @@
-FROM debian:bookworm-slim
+FROM debian:trixie-slim
 
 ENV DEBIAN_FRONTEND=noninteractive \
     PYTHONUNBUFFERED=1 \
@@ -11,7 +11,12 @@ RUN dpkg --add-architecture i386 && \
       mariadb-server mariadb-client \
       php-cli php-mysqli \
       python3 curl ca-certificates tar gzip procps iproute2 && \
-    rm -rf /var/lib/apt/lists/*
+    (apt-get install -y --no-install-recommends mariadb-client-compat || true) && \
+    (command -v mysql >/dev/null 2>&1 || ln -sf "$(command -v mariadb)" /usr/local/bin/mysql) && \
+    (command -v mysqladmin >/dev/null 2>&1 || ln -sf "$(command -v mariadb-admin)" /usr/local/bin/mysqladmin) && \
+    (command -v mysqldump >/dev/null 2>&1 || ln -sf "$(command -v mariadb-dump)" /usr/local/bin/mysqldump) && \
+    rm -rf /var/lib/apt/lists/* && \
+    wine --version && mariadbd --version
 
 RUN useradd -m -u 1000 -s /bin/bash user && \
     mkdir -p /app /home/user/TTYXServer /home/user/mysqldata /home/user/logs && \
