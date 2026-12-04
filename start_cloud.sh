@@ -48,17 +48,17 @@ mariadbd \
   --character-set-server=utf8 \
   --collation-server=utf8_general_ci \
   --skip-character-set-client-handshake \
-  --innodb-buffer-pool-size=8M \
+  --innodb-buffer-pool-size=6M \
   --innodb-log-buffer-size=1M \
-  --key-buffer-size=1M \
+  --key-buffer-size=512K \
   --aria-pagecache-buffer-size=512K \
-  --tmp-table-size=2M \
-  --max-heap-table-size=2M \
+  --tmp-table-size=1M \
+  --max-heap-table-size=1M \
   --performance-schema=OFF \
   --table-open-cache=64 \
   --table-definition-cache=400 \
   --thread-cache-size=4 \
-  --max-connections=40 \
+  --max-connections=25 \
   > /home/user/logs/mariadbd.log 2>&1 &
 
 MARIADB_OK=0
@@ -103,6 +103,10 @@ for db in hp_account_head hp_game_head hp_gm_head hp_log_head; do
   CNT=$(mysql -h127.0.0.1 -P3306 -uroot -p123456 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$db';" 2>/dev/null || echo 0)
   echo "DB $db table count: ${CNT:-0}"
 done
+FINAL_GAME_TBL=$(mysql -h127.0.0.1 -P3306 -uroot -p123456 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='hp_game_head';" 2>/dev/null || echo 0)
+if [ "${FINAL_GAME_TBL:-0}" -ge 30 ] && [ -f "/home/user/TTYXServer/lol_db_seed.sql" ]; then
+  rm -f /home/user/TTYXServer/lol_db_seed.sql
+fi
 
 echo "=== [4/6] Starting PHP CLI Web (:8080) & SePay/AntiCheat (:8088) ==="
 php \
@@ -122,12 +126,14 @@ p = "/home/user/TTYXServer/Server/coreconfig.xml"
 with open(p, "r", encoding="utf-8", errors="ignore") as f:
     s = f.read()
 reps = [
-    ("SM-NMsgBuf", "4000000"),
-    ("LOG-NMsgBuf", "2000000"),
-    ("SM_DB_READING_THREAD_COUNT", "4"),
+    ("SM-NMsgBuf", "2000000"),
+    ("LOG-NMsgBuf", "1000000"),
+    ("SM_DB_READING_THREAD_COUNT", "2"),
     ("battle_thread_count", "2"),
     ("sgw-max-user-count", "500"),
     ("SM-MaxGuild", "100"),
+    ("CompIONetInfoPool", "64"),
+    ("CompIOSendPool", "64"),
 ]
 for name, val in reps:
     s = re.sub(rf"(<integer\s+name=\"{name}\"\s+value=\")\d+(\")", rf"\g<1>{val}\2", s)
@@ -157,9 +163,10 @@ print("coreconfig.xml tuned for 512MB container.")
   for i in $(seq 1 20); do ss -lnt 2>/dev/null | grep -q ":8405 " && break; sleep 1; done
 
   (cd /home/user/TTYXServer/Server/servermanager && wine ../bin/hp_servermanager.exe > /home/user/logs/srv_manager.log 2>&1) &
-  for i in $(seq 1 45); do
-    if ss -lnt 2>/dev/null | grep -q ":8400 "; then
-      echo ">>> ServerManager (:8400) READY after ${i}s!"
+  for i in $(seq 1 60); do
+    if grep -q "Press Alt+F4 to stop server" /home/user/TTYXServer/Server/servermanager/log/*.log 2>/dev/null; then
+      echo ">>> ServerManager (:8400) DB+Guild READY after ${i}s!"
+      sleep 2
       break
     fi
     sleep 1
@@ -175,17 +182,19 @@ print("coreconfig.xml tuned for 512MB container.")
   done
 
   (cd /home/user/TTYXServer/Server/servergateway && wine ../bin/hp_servergateway.exe > /home/user/logs/srv_gateway.log 2>&1) &
-  sleep 3
-  (cd /home/user/TTYXServer/Server/serverbattle && wine ../bin/hp_serverbattle.exe > /home/user/logs/srv_battle.log 2>&1) &
-
-  for i in $(seq 1 45); do
+  for i in $(seq 1 30); do
     if ss -lnt 2>/dev/null | grep -q ":8902 "; then
       echo ">>> Game Gateway (:8902) READY after ${i}s!"
-      touch /tmp/lol_ready
       break
     fi
     sleep 1
   done
+
+  (cd /home/user/TTYXServer/Server/serverbattle && wine ../bin/hp_serverbattle.exe > /home/user/logs/srv_battle.log 2>&1) &
+  sleep 2
+  if ss -lnt 2>/dev/null | grep -q ":8902 "; then
+    touch /tmp/lol_ready
+  fi
 
   echo "--- Listening TCP Sockets ---"
   ss -lnt || true
