@@ -1,0 +1,109 @@
+Windows Registry Editor Version 5.00
+
+[HKEY_CURRENT_USER\Software\Wine]
+"Version"="win10"
+
+[HKEY_LOCAL_MACHINE\Software\ODBC\ODBCINST.INI\ODBC Drivers]
+"MySQL ODBC 5.1 Driver"="Installed"
+
+[HKEY_LOCAL_MACHINE\Software\ODBC\ODBCINST.INI\MySQL ODBC 5.1 Driver]
+"Driver"="C:\\windows\\system32\\myodbc5.dll"
+"Setup"="C:\\windows\\system32\\myodbc5S.dll"
+"APILevel"="1"
+"ConnectFunctions"="YYN"
+"DriverODBCVer"="03.51"
+"FileUsage"="0"
+"SQLLevel"="1"
+"UsageCount"=dword:00000001
+
+[HKEY_CURRENT_USER\Software\ODBC\ODBC.INI\ODBC Data Sources]
+"hp_game_head"="MySQL ODBC 5.1 Driver"
+"hp_account_head"="MySQL ODBC 5.1 Driver"
+"hp_log_head"="MySQL ODBC 5.1 Driver"
+"hp_gm_head"="MySQL ODBC 5.1 Driver"
+
+[HKEY_CURRENT_USER\Software\ODBC\ODBC.INI\hp_game_head]
+"Driver"="C:\\windows\\system32\\myodbc5.dll"
+"SERVER"="127.0.0.1"
+"PORT"="3306"
+"UID"="root"
+"PWD"="123456"
+"DATABASE"="hp_game_head"
+"CHARSET"="utf8"
+"OPTION"="67108864"
+
+[HKEY_CURRENT_USER\Software\ODBC\ODBC.INI\hp_account_head]
+"Driver"="C:\\windows\\system32\\myodbc5.dll"
+"SERVER"="127.0.0.1"
+"PORT"="3306"
+"UID"="root"
+"PWD"="123456"
+"DATABASE"="hp_account_head"
+"CHARSET"="utf8"
+"OPTION"="67108864"
+
+[HKEY_CURRENT_USER\Software\ODBC\ODBC.INI\hp_log_head]
+"Driver"="C:\\windows\\system32\\myodbc5.dll"
+"SERVER"="127.0.0.1"
+"PORT"="3306"
+"UID"="root"
+"PWD"="123456"
+"DATABASE"="hp_log_head"
+"CHARSET"="utf8"
+"OPTION"="67108864"
+
+[HKEY_CURRENT_USER\Software\ODBC\ODBC.INI\hp_gm_head]
+"Driver"="C:\\windows\\system32\\myodbc5.dll"
+"SERVER"="127.0.0.1"
+"PORT"="3306"
+"UID"="root"
+"PWD"="123456"
+"DATABASE"="hp_gm_head"
+"CHARSET"="utf8"
+"OPTION"="67108864"
+
+[HKEY_LOCAL_MACHINE\Software\ODBC\ODBC.INI\ODBC Data Sources]
+"hp_game_head"="MySQL ODBC 5.1 Driver"
+"hp_account_head"="MySQL ODBC 5.1 Driver"
+"hp_log_head"="MySQL ODBC 5.1 Driver"
+"hp_gm_head"="MySQL ODBC 5.1 Driver"
+
+[HKEY_LOCAL_MACHINE\Software\ODBC\ODBC.INI\hp_game_head]
+"Driver"="C:\\windows\\system32\\myodbc5.dll"
+"SERVER"="127.0.0.1"
+"PORT"="3306"
+"UID"="root"
+"PWD"="123456"
+"DATABASE"="hp_game_head"
+"CHARSET"="utf8"
+"OPTION"="67108864"
+
+[HKEY_LOCAL_MACHINE\Software\ODBC\ODBC.INI\hp_account_head]
+"Driver"="C:\\windows\\system32\\myodbc5.dll"
+"SERVER"="127.0.0.1"
+"PORT"="3306"
+"UID"="root"
+"PWD"="123456"
+"DATABASE"="hp_account_head"
+"CHARSET"="utf8"
+"OPTION"="67108864"
+
+[HKEY_LOCAL_MACHINE\Software\ODBC\ODBC.INI\hp_log_head]
+"Driver"="C:\\windows\\system32\\myodbc5.dll"
+"SERVER"="127.0.0.1"
+"PORT"="3306"
+"UID"="root"
+"PWD"="123456"
+"DATABASE"="hp_log_head"
+"CHARSET"="utf8"
+"OPTION"="67108864"
+
+[HKEY_LOCAL_MACHINE\Software\ODBC\ODBC.INI\hp_gm_head]
+"Driver"="C:\\windows\\system32\\myodbc5.dll"
+"SERVER"="127.0.0.1"
+"PORT"="3306"
+"UID"="root"
+"PWD"="123456"
+"DATABASE"="hp_gm_head"
+"CHARSET"="utf8"
+"OPTION"="67108864"
