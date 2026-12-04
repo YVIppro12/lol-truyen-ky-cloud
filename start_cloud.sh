@@ -44,7 +44,7 @@ mariadbd \
   --character-set-server=utf8 \
   --collation-server=utf8_general_ci \
   --skip-character-set-client-handshake \
-  --innodb-buffer-pool-size=4M \
+  --innodb-buffer-pool-size=8M \
   --innodb-log-buffer-size=1M \
   --key-buffer-size=1M \
   --aria-pagecache-buffer-size=512K \
@@ -52,24 +52,31 @@ mariadbd \
   --max-heap-table-size=2M \
   --performance-schema=OFF \
   --table-open-cache=64 \
-  --table-definition-cache=128 \
+  --table-definition-cache=400 \
   --thread-cache-size=4 \
   --max-connections=40 \
   --skip-innodb-adaptive-hash-index \
   --innodb-read-io-threads=1 \
-  --innodb-write-io-threads=1 \
+  --innodb-write-io-threads=2 \
   --innodb-purge-threads=1 \
   --innodb-change-buffer-max-size=0 \
   --query-cache-size=0 \
   --query-cache-type=0 \
   > /home/user/logs/mariadbd.log 2>&1 &
 
+MARIADB_OK=0
 for i in $(seq 1 30); do
   if mysqladmin --socket=/tmp/mysqld.sock ping >/dev/null 2>&1; then
+    MARIADB_OK=1
     break
   fi
   sleep 1
 done
+if [ "$MARIADB_OK" -ne 1 ]; then
+  echo "ERROR: MariaDB failed to start:"
+  cat /home/user/logs/mariadbd.log || true
+  exit 1
+fi
 
 mysql --socket=/tmp/mysqld.sock -uroot -e "
   ALTER USER 'root'@'localhost' IDENTIFIED VIA mysql_native_password USING PASSWORD('123456');
@@ -86,7 +93,10 @@ mysql --socket=/tmp/mysqld.sock -uroot -e "
 TBL_CNT=$(mysql -h127.0.0.1 -P3306 -uroot -p123456 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='hp_game_head';" 2>/dev/null || echo 0)
 if [ "${TBL_CNT:-0}" -lt 3 ] && [ -f "/home/user/TTYXServer/lol_db_seed.sql" ]; then
   echo "Importing initial seed DB (lol_db_seed.sql)..."
-  mysql -h127.0.0.1 -P3306 -uroot -p123456 < /home/user/TTYXServer/lol_db_seed.sql
+  mysql -h127.0.0.1 -P3306 -uroot -p123456 < /home/user/TTYXServer/lol_db_seed.sql > /home/user/logs/seed_import.log 2>&1 || {
+    echo "Seed import warning/error:"
+    tail -n 20 /home/user/logs/seed_import.log || true
+  }
 fi
 
 echo "=== [3/6] Restoring latest backup DB from Hugging Face (if newer) ==="
