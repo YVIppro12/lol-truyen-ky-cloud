@@ -86,6 +86,18 @@ def measure_rss_total_mb():
     return round(total_kb / 1024.0, 1)
 
 
+def measure_cgroup_mem_mb():
+    for path in ("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory/memory.usage_in_bytes"):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                raw = f.read().strip()
+            if raw.isdigit():
+                return round(int(raw) / (1024.0 * 1024.0), 1)
+        except OSError:
+            continue
+    return None
+
+
 def recv_exact(sock, n):
     buf = bytearray()
     while len(buf) < n:
@@ -163,8 +175,11 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             "ok": True,
             "ready": os.path.exists(READY_FILE),
             "gateway_8902": probe_tcp(8902),
+            "sm_8400": probe_tcp(8400),
+            "mail_8407": probe_tcp(8407),
             "php_8080": probe_tcp(8080),
             "sepay_8088": probe_tcp(8088),
+            "cgroup_mem_mb": measure_cgroup_mem_mb(),
             "rss_total_mb": measure_rss_total_mb(),
             "uptime_s": int(time.time() - START_TS),
         }
@@ -179,7 +194,16 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             return
 
         parts = []
-        parts.append("=== PROCESSES (RSS KB) ===")
+        parts.append("=== CGROUP MEMORY ===")
+        for cg in ("/sys/fs/cgroup/memory.current", "/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.usage_in_bytes", "/sys/fs/cgroup/memory/memory.limit_in_bytes"):
+            try:
+                with open(cg, "r", encoding="utf-8") as f:
+                    val = f.read().strip()
+                mb = f" ({round(int(val)/(1024*1024), 1)} MB)" if val.isdigit() else ""
+                parts.append(f"{cg}: {val}{mb}")
+            except OSError:
+                continue
+        parts.append("\n=== PROCESSES (RSS KB) ===")
         parts.append(run_cmd_capture(["ps", "-eo", "pid,ppid,rss,vsz,comm", "--sort=-rss"]))
         parts.append("=== LISTENING SOCKETS ===")
         parts.append(run_cmd_capture(["ss", "-lnt"]))
@@ -199,6 +223,18 @@ class UnifiedHandler(BaseHTTPRequestHandler):
                 parts.append(f"--- {log_path} ---\n" + "".join(tail))
             except OSError as e:
                 parts.append(f"--- {log_path} (err: {e}) ---\n")
+
+        parts.append("=== SERVER INTERNAL LOG TAILS ===")
+        for d in ("serverlog", "servermanager", "servermail", "servergateway", "serverbattle"):
+            logs = sorted(glob.glob(f"/home/user/TTYXServer/Server/{d}/log/*.log"))
+            if logs:
+                lp = logs[-1]
+                try:
+                    with open(lp, "r", encoding="utf-8", errors="replace") as f:
+                        tail = f.readlines()[-25:]
+                    parts.append(f"--- {lp} ---\n" + "".join(tail))
+                except OSError as e:
+                    parts.append(f"--- {lp} (err: {e}) ---\n")
 
         self._send_bytes(200, "text/plain; charset=utf-8", "\n".join(parts))
 
