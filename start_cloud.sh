@@ -5,7 +5,7 @@ export HOME=/home/user
 export WINEPREFIX=/home/user/.wine
 export WINEARCH=win32
 export WINEDEBUG=-all
-export WINEDLLOVERRIDES="msvcr100,msvcp100=n,b;mscoree,mshtml="
+export WINEDLLOVERRIDES="odbc32,msvcr100,msvcp100=n,b;mscoree,mshtml="
 export LANG=en_US.UTF-8
 unset DISPLAY || true
 
@@ -102,8 +102,10 @@ fi
 
 echo "=== [3/6] Restoring latest backup DB from Hugging Face (if newer) ==="
 python3 /app/backup_sync.py restore-db || true
-TBL_CNT_AFTER=$(mysql -h127.0.0.1 -P3306 -uroot -p123456 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='hp_game_head';" 2>/dev/null || echo 0)
-echo "hp_game_head table count: ${TBL_CNT_AFTER:-0}"
+for db in hp_account_head hp_game_head hp_gm_head hp_log_head; do
+  CNT=$(mysql -h127.0.0.1 -P3306 -uroot -p123456 -N -e "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='$db';" 2>/dev/null || echo 0)
+  echo "DB $db table count: ${CNT:-0}"
+done
 
 echo "=== [4/6] Starting PHP CLI Web (:8080) & SePay/AntiCheat (:8088) ==="
 php \
@@ -146,6 +148,13 @@ print("coreconfig.xml tuned for 512MB container.")
   if [ ! -f /home/user/.wine/system.reg ]; then
     wineboot --init > /home/user/logs/wineboot.log 2>&1 || true
   fi
+  mkdir -p /home/user/.wine/drive_c/windows/system32
+  for dll in odbc32.dll odbcint.dll myodbc5.dll myodbc5S.dll; do
+    if [ -f "/home/user/TTYXServer/Server/bin/$dll" ]; then
+      cp -f "/home/user/TTYXServer/Server/bin/$dll" "/home/user/.wine/drive_c/windows/system32/$dll" || true
+    fi
+  done
+  wine regedit /app/odbc_wine.reg > /home/user/logs/regedit.log 2>&1 || true
 
   (cd /home/user/TTYXServer/Server/serverlog && wine ../bin/hp_serverlog.exe > /home/user/logs/srv_log.log 2>&1) &
   sleep 4
