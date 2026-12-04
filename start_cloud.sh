@@ -154,11 +154,26 @@ print("coreconfig.xml tuned for 512MB container.")
   wine regedit /app/odbc_wine.reg > /home/user/logs/regedit.log 2>&1 || true
 
   (cd /home/user/TTYXServer/Server/serverlog && wine ../bin/hp_serverlog.exe > /home/user/logs/srv_log.log 2>&1) &
-  sleep 4
+  for i in $(seq 1 20); do ss -lnt 2>/dev/null | grep -q ":8405 " && break; sleep 1; done
+
   (cd /home/user/TTYXServer/Server/servermanager && wine ../bin/hp_servermanager.exe > /home/user/logs/srv_manager.log 2>&1) &
-  sleep 6
+  for i in $(seq 1 45); do
+    if ss -lnt 2>/dev/null | grep -q ":8400 "; then
+      echo ">>> ServerManager (:8400) READY after ${i}s!"
+      break
+    fi
+    sleep 1
+  done
+
   (cd /home/user/TTYXServer/Server/servermail && wine ../bin/hp_servermail.exe > /home/user/logs/srv_mail.log 2>&1) &
-  sleep 3
+  for i in $(seq 1 30); do
+    if ss -lnt 2>/dev/null | grep -q ":8407 "; then
+      echo ">>> ServerMail (:8407) READY after ${i}s!"
+      break
+    fi
+    sleep 1
+  done
+
   (cd /home/user/TTYXServer/Server/servergateway && wine ../bin/hp_servergateway.exe > /home/user/logs/srv_gateway.log 2>&1) &
   sleep 3
   (cd /home/user/TTYXServer/Server/serverbattle && wine ../bin/hp_serverbattle.exe > /home/user/logs/srv_battle.log 2>&1) &
