@@ -7,7 +7,7 @@ Routes:
   - GET /cloud_diag?key=...  -> ps, ss -lnt, meminfo, container logs
   - GET /ws_game             -> WSS/WS tunnel <-> 127.0.0.1:8902 (hp_servergateway.exe)
   - GET /server_apk.xml      -> LocalBridge XML (or raw XML with ?raw=1)
-  - /pay*, /anticheat*, /sepay*, /admin* -> 127.0.0.1:8088 (lol_sepay_server.py)
+  - /pay*, /anticheat*, /sepay*, /admin*, /gm*, /giftcode* -> 127.0.0.1:8088 (lol_sepay_server.py)
   - All other paths          -> 127.0.0.1:8080 (php -S)
 """
 import base64
@@ -42,7 +42,7 @@ HOP_BY_HOP = {
     "upgrade",
 }
 
-SEPAY_PREFIXES = ("/pay", "/anticheat", "/sepay", "/admin")
+SEPAY_PREFIXES = ("/pay", "/anticheat", "/sepay", "/admin", "/gm", "/giftcode")
 
 LOCALBRIDGE_SERVER_XML = (
     '<?xml version="1.0" encoding="utf-8" ?>\n'
@@ -433,7 +433,10 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             "<body style='font-family:sans-serif;background:#0f172a;color:#e2e8f0;padding:24px'>"
             f"<h2>LOL Truyen Ky Online Cloud - {status_txt}</h2>"
             f"<p>Gateway: {gw} | Ready: {ready} | Uptime: {int(time.time()-START_TS)}s</p>"
-            "<p><a style='color:#38bdf8' href='/health'>/health</a></p></body></html>"
+            "<p><a style='color:#38bdf8' href='/health'>/health</a> · "
+            "<a style='color:#fde047' href='/pay'>/pay (Nạp Thẻ)</a> · "
+            "<a style='color:#4ade80' href='/giftcode'>/giftcode (Đổi Code)</a> · "
+            "<a style='color:#c084fc' href='/admin'>/admin (GM Tool)</a></p></body></html>"
         )
         self._send_bytes(200, "text/html; charset=utf-8", html)
 
