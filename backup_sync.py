@@ -223,6 +223,7 @@ def pack_bundle(ttyx_dir, out_tar_gz):
         "Server",
         "wwwroot",
         "lol_sepay_server.py",
+        "lol_gm_module.py",
         "LOL_SePay_Code.gs",
         "lol_sepay_config.json",
         "lol_sepay_history.json",
