@@ -427,16 +427,27 @@ class UnifiedHandler(BaseHTTPRequestHandler):
     def _handle_root(self):
         ready = os.path.exists(READY_FILE)
         gw = probe_tcp(8902)
-        status_txt = "ONLINE" if (ready and gw) else "STARTING"
+        status_txt = "ĐANG HOẠT ĐỘNG" if (ready and gw) else "ĐANG KHỞI ĐỘNG"
+        st_color = "#4ade80" if (ready and gw) else "#fbbf24"
         html = (
-            "<!doctype html><html><head><meta charset='utf-8'><title>LOL Truyen Ky Cloud</title></head>"
-            "<body style='font-family:sans-serif;background:#0f172a;color:#e2e8f0;padding:24px'>"
-            f"<h2>LOL Truyen Ky Online Cloud - {status_txt}</h2>"
-            f"<p>Gateway: {gw} | Ready: {ready} | Uptime: {int(time.time()-START_TS)}s</p>"
-            "<p><a style='color:#38bdf8' href='/health'>/health</a> · "
-            "<a style='color:#fde047' href='/pay'>/pay (Nạp Thẻ)</a> · "
-            "<a style='color:#4ade80' href='/giftcode'>/giftcode (Đổi Code)</a> · "
-            "<a style='color:#c084fc' href='/admin'>/admin (GM Tool)</a></p></body></html>"
+            "<!doctype html><html lang='vi'><head><meta charset='utf-8'>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            "<title>LOL Truyền Kỳ Online 2026</title></head>"
+            "<body style='margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;"
+            "background:radial-gradient(circle at top,#1a335c,#090e1f 75%);color:#f1f5f9;"
+            "font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:16px'>"
+            "<div style='width:100%;max-width:440px;background:rgba(15,23,46,.95);border:1.5px solid rgba(250,204,21,.5);"
+            "border-radius:20px;padding:28px 22px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.6)'>"
+            "<div style='font-size:12px;font-weight:700;color:#bae6fd;margin-bottom:6px'>🎄 PHIÊN BẢN GIÁNG SINH 2026</div>"
+            "<h1 style='margin:0 0 8px;font-size:24px;color:#fde047'>⚔️ LOL TRUYỀN KỲ ONLINE</h1>"
+            f"<div style='font-size:13px;color:{st_color};font-weight:700;margin-bottom:22px'>● Máy chủ: {status_txt}</div>"
+            "<a href='/pay' style='display:block;padding:14px;margin-bottom:12px;border-radius:12px;"
+            "background:linear-gradient(135deg,#fde047,#e58716);color:#230d02;font-weight:900;font-size:16px;text-decoration:none'>"
+            "💎 NẠP KIM CƯƠNG TỰ ĐỘNG</a>"
+            "<a href='/giftcode' style='display:block;padding:14px;border-radius:12px;"
+            "background:linear-gradient(135deg,#38bdf8,#2563eb);color:#fff;font-weight:800;font-size:16px;text-decoration:none'>"
+            "🎁 NHẬP GIFTCODE NHẬN QUÀ</a>"
+            "</div></body></html>"
         )
         self._send_bytes(200, "text/html; charset=utf-8", html)
 
