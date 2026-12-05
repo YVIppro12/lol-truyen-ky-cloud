@@ -199,12 +199,14 @@ print("coreconfig.xml tuned for HIGH_MEM=" + os.environ.get("HIGH_MEM", "0"))
   done
   wine regedit /app/odbc_wine.reg > /home/user/logs/regedit.log 2>&1 || true
 
+  rm -f /home/user/TTYXServer/Server/*/log/*.log /home/user/logs/srv_*.log 2>/dev/null || true
+
   (cd /home/user/TTYXServer/Server/serverlog && wine ../bin/hp_serverlog.exe > /home/user/logs/srv_log.log 2>&1) &
   for i in $(seq 1 20); do ss -lnt 2>/dev/null | grep -q ":8405 " && break; sleep 1; done
 
   (cd /home/user/TTYXServer/Server/servermanager && wine ../bin/hp_servermanager.exe > /home/user/logs/srv_manager.log 2>&1) &
   for i in $(seq 1 60); do
-    if grep -q "Press Alt+F4 to stop server" /home/user/TTYXServer/Server/servermanager/log/*.log 2>/dev/null; then
+    if ss -lnt 2>/dev/null | grep -q ":8400 " && grep -q "Press Alt+F4 to stop server" /home/user/TTYXServer/Server/servermanager/log/*.log 2>/dev/null; then
       echo ">>> ServerManager (:8400) DB+Guild READY after ${i}s!"
       sleep 2
       break
@@ -213,9 +215,10 @@ print("coreconfig.xml tuned for HIGH_MEM=" + os.environ.get("HIGH_MEM", "0"))
   done
 
   (cd /home/user/TTYXServer/Server/servermail && wine ../bin/hp_servermail.exe > /home/user/logs/srv_mail.log 2>&1) &
-  for i in $(seq 1 30); do
-    if ss -lnt 2>/dev/null | grep -q ":8407 "; then
-      echo ">>> ServerMail (:8407) READY after ${i}s!"
+  for i in $(seq 1 35); do
+    if grep -q "Reg to SM successfully" /home/user/logs/srv_mail.log /home/user/TTYXServer/Server/servermail/log/*.log 2>/dev/null; then
+      echo ">>> ServerMail (:8407) Registered with SM & READY after ${i}s!"
+      sleep 2
       break
     fi
     sleep 1
