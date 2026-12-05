@@ -42,7 +42,7 @@ HOP_BY_HOP = {
     "upgrade",
 }
 
-SEPAY_PREFIXES = ("/pay", "/anticheat", "/sepay", "/admin", "/gm", "/giftcode")
+SEPAY_PREFIXES = ("/pay", "/anticheat", "/sepay", "/admin", "/gm", "/giftcode", "/loginproxy/gift.php", "/patch/gift.php", "/gift.php")
 
 LOCALBRIDGE_SERVER_XML = (
     '<?xml version="1.0" encoding="utf-8" ?>\n'
@@ -56,6 +56,24 @@ LOCALBRIDGE_SERVER_XML = (
 
 
 def probe_tcp(port, timeout=0.3):
+    """Passive Linux /proc/net/tcp LISTEN check (state 0A) so we NEVER open/drop fake TCP sockets on Wine game servers!"""
+    hex_port = f"{int(port):04X}"
+    found_proc = False
+    for path in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                found_proc = True
+                next(f, None)
+                for line in f:
+                    cols = line.split()
+                    if len(cols) >= 4 and cols[3] == "0A":
+                        local_port = cols[1].rsplit(":", 1)[-1].upper()
+                        if local_port == hex_port:
+                            return True
+        except OSError:
+            continue
+    if found_proc:
+        return False
     s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     s.settimeout(timeout)
     try:
