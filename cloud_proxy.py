@@ -7,7 +7,7 @@ Routes:
   - GET /cloud_diag?key=...  -> ps, ss -lnt, meminfo, container logs
   - GET /ws_game             -> WSS/WS tunnel <-> 127.0.0.1:8902 (hp_servergateway.exe)
   - GET /server_apk.xml      -> LocalBridge XML (or raw XML with ?raw=1)
-  - /pay*, /anticheat*, /sepay*, /admin*, /gm*, /giftcode* -> 127.0.0.1:8088 (lol_sepay_server.py)
+  - /pay*, /anticheat*, /sepay*, /admin*, /gm*, /giftcode*, /top*, /spin* -> 127.0.0.1:8088 (lol_sepay_server.py)
   - All other paths          -> 127.0.0.1:8080 (php -S)
 """
 import base64
@@ -42,7 +42,7 @@ HOP_BY_HOP = {
     "upgrade",
 }
 
-SEPAY_PREFIXES = ("/pay", "/anticheat", "/sepay", "/admin", "/gm", "/giftcode", "/loginproxy/gift.php", "/patch/gift.php", "/gift.php")
+SEPAY_PREFIXES = ("/pay", "/anticheat", "/sepay", "/admin", "/gm", "/giftcode", "/top", "/spin", "/update", "/tai", "/download", "/loginproxy/gift.php", "/patch/gift.php", "/gift.php")
 
 LOCALBRIDGE_SERVER_XML = (
     '<?xml version="1.0" encoding="utf-8" ?>\n'
@@ -456,15 +456,24 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             "font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:16px'>"
             "<div style='width:100%;max-width:440px;background:rgba(15,23,46,.95);border:1.5px solid rgba(250,204,21,.5);"
             "border-radius:20px;padding:28px 22px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.6)'>"
-            "<div style='font-size:12px;font-weight:700;color:#bae6fd;margin-bottom:6px'>🎄 PHIÊN BẢN GIÁNG SINH 2026</div>"
+            "<div style='font-size:12px;font-weight:700;color:#bae6fd;margin-bottom:6px'>🔥 V5 HUYỀN THOẠI BẤT TỬ · 33 TƯỚNG MỚI</div>"
             "<h1 style='margin:0 0 8px;font-size:24px;color:#fde047'>⚔️ LOL TRUYỀN KỲ ONLINE</h1>"
             f"<div style='font-size:13px;color:{st_color};font-weight:700;margin-bottom:22px'>● Máy chủ: {status_txt}</div>"
-            "<a href='/pay' style='display:block;padding:14px;margin-bottom:12px;border-radius:12px;"
-            "background:linear-gradient(135deg,#fde047,#e58716);color:#230d02;font-weight:900;font-size:16px;text-decoration:none'>"
+            "<a href='/pay' style='display:block;padding:13px;margin-bottom:10px;border-radius:12px;"
+            "background:linear-gradient(135deg,#fde047,#e58716);color:#230d02;font-weight:900;font-size:15px;text-decoration:none'>"
             "💎 NẠP KIM CƯƠNG TỰ ĐỘNG</a>"
-            "<a href='/giftcode' style='display:block;padding:14px;border-radius:12px;"
-            "background:linear-gradient(135deg,#38bdf8,#2563eb);color:#fff;font-weight:800;font-size:16px;text-decoration:none'>"
+            "<a href='/giftcode' style='display:block;padding:13px;margin-bottom:10px;border-radius:12px;"
+            "background:linear-gradient(135deg,#38bdf8,#2563eb);color:#fff;font-weight:800;font-size:15px;text-decoration:none'>"
             "🎁 NHẬP GIFTCODE NHẬN QUÀ</a>"
+            "<a href='/spin' style='display:block;padding:13px;margin-bottom:10px;border-radius:12px;"
+            "background:linear-gradient(135deg,#c084fc,#7e22ce);color:#fff;font-weight:800;font-size:15px;text-decoration:none'>"
+            "🎡 VÒNG QUAY HẮC TINH (FREE MỖI NGÀY)</a>"
+            "<a href='/top' style='display:block;padding:13px;margin-bottom:10px;border-radius:12px;"
+            "background:linear-gradient(135deg,#34d399,#059669);color:#032215;font-weight:900;font-size:15px;text-decoration:none'>"
+            "🏆 BẢNG XẾP HẠNG ĐUA TOP LIVE</a>"
+            "<a href='/tai' style='display:block;padding:13px;border-radius:12px;"
+            "background:#1e293b;border:1px solid #475569;color:#e2e8f0;font-weight:800;font-size:14px;text-decoration:none'>"
+            "📲 TẢI GAME ANDROID (APK MỚI NHẤT)</a>"
             "</div></body></html>"
         )
         self._send_bytes(200, "text/html; charset=utf-8", html)
