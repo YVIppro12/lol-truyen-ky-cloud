@@ -42,7 +42,7 @@ HOP_BY_HOP = {
     "upgrade",
 }
 
-SEPAY_PREFIXES = ("/pay", "/anticheat", "/sepay", "/admin", "/gm", "/giftcode", "/top", "/spin", "/update", "/tai", "/download", "/loginproxy/gift.php", "/patch/gift.php", "/gift.php")
+SEPAY_PREFIXES = ("/ios", "/pay", "/anticheat", "/sepay", "/admin", "/gm", "/giftcode", "/top", "/spin", "/update", "/tai", "/download", "/loginproxy/gift.php", "/patch/gift.php", "/gift.php")
 
 LOCALBRIDGE_SERVER_XML = (
     '<?xml version="1.0" encoding="utf-8" ?>\n'
@@ -471,7 +471,10 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             "<a href='/top' style='display:block;padding:13px;margin-bottom:10px;border-radius:12px;"
             "background:linear-gradient(135deg,#34d399,#059669);color:#032215;font-weight:900;font-size:15px;text-decoration:none'>"
             "🏆 BẢNG XẾP HẠNG ĐUA TOP LIVE</a>"
-            "<a href='/tai' style='display:block;padding:13px;border-radius:12px;"
+            "<a href='/ios' style='display:block;padding:13px;margin-bottom:10px;border-radius:12px;"
+            "background:linear-gradient(135deg,#f8fafc,#cbd5e1);color:#0f172a;font-weight:900;font-size:15px;text-decoration:none'>"
+            "🍎 CHƠI TRÊN IPHONE / IPAD (BẢN iOS V5)</a>"
+            "<a href='/tai?os=android' style='display:block;padding:13px;border-radius:12px;"
             "background:#1e293b;border:1px solid #475569;color:#e2e8f0;font-weight:800;font-size:14px;text-decoration:none'>"
             "📲 TẢI GAME ANDROID (APK MỚI NHẤT)</a>"
             "</div></body></html>"
