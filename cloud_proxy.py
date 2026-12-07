@@ -419,20 +419,38 @@ class UnifiedHandler(BaseHTTPRequestHandler):
         target_path = path + (f"?{parsed.query}" if parsed.query else "")
         conn = None
         try:
-            conn = http.client.HTTPConnection("127.0.0.1", target_port, timeout=30)
+            conn = http.client.HTTPConnection("127.0.0.1", target_port, timeout=90)
             conn.request(self.command, target_path, body=body if body else None, headers=fwd_headers)
             resp = conn.getresponse()
-            resp_body = resp.read()
-            self.send_response(resp.status, resp.reason)
-            for k, v in resp.getheaders():
-                kl = k.lower()
-                if kl in HOP_BY_HOP or kl == "content-length":
-                    continue
-                self.send_header(k, v)
-            self.send_header("Content-Length", str(len(resp_body)))
-            self.end_headers()
-            if self.command != "HEAD" and resp_body:
-                self.wfile.write(resp_body)
+            cl_hdr = resp.getheader("Content-Length")
+            if cl_hdr and cl_hdr.isdigit():
+                # Stream response in 64KB chunks (zero RAM spike even for large files!)
+                self.send_response(resp.status, resp.reason)
+                for k, v in resp.getheaders():
+                    kl = k.lower()
+                    if kl in HOP_BY_HOP or kl == "content-length":
+                        continue
+                    self.send_header(k, v)
+                self.send_header("Content-Length", cl_hdr)
+                self.end_headers()
+                if self.command != "HEAD":
+                    while True:
+                        chunk = resp.read(65536)
+                        if not chunk:
+                            break
+                        self.wfile.write(chunk)
+            else:
+                resp_body = resp.read()
+                self.send_response(resp.status, resp.reason)
+                for k, v in resp.getheaders():
+                    kl = k.lower()
+                    if kl in HOP_BY_HOP or kl == "content-length":
+                        continue
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(resp_body)))
+                self.end_headers()
+                if self.command != "HEAD" and resp_body:
+                    self.wfile.write(resp_body)
         except Exception as e:
             self._send_bytes(503, "text/plain; charset=utf-8", f"Backend :{target_port} unavailable ({e})\n")
         finally:
@@ -441,6 +459,40 @@ class UnifiedHandler(BaseHTTPRequestHandler):
                     conn.close()
                 except Exception:
                     pass
+
+    def _serve_patch_static(self, path):
+        """Stream /patch/* directly from disk in 64KB chunks (zero RAM spike for 30MB+ OTA RVP!)."""
+        patch_root = os.path.realpath("/home/user/TTYXServer/wwwroot/patch")
+        rel = urllib.parse.unquote(path[len("/patch/"):]).lstrip("/")
+        if not rel or ".." in rel or "\\" in rel:
+            return False
+        full_p = os.path.realpath(os.path.join(patch_root, rel))
+        if not full_p.startswith(patch_root + os.sep) or not os.path.isfile(full_p):
+            return False
+        ext = os.path.splitext(full_p)[1].lower()
+        ctype = {
+            ".rvp": "application/octet-stream",
+            ".xml": "application/xml; charset=utf-8",
+            ".txt": "text/plain; charset=utf-8",
+            ".png": "image/png",
+            ".jpg": "image/jpeg",
+            ".jpeg": "image/jpeg",
+            ".json": "application/json; charset=utf-8",
+        }.get(ext, "application/octet-stream")
+        fsize = os.path.getsize(full_p)
+        self.send_response(200)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(fsize))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        if self.command != "HEAD":
+            with open(full_p, "rb") as fp:
+                while True:
+                    chunk = fp.read(65536)
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+        return True
 
     def _handle_root(self):
         ready = os.path.exists(READY_FILE)
@@ -456,7 +508,7 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             "font-family:system-ui,-apple-system,Segoe UI,sans-serif;padding:16px'>"
             "<div style='width:100%;max-width:440px;background:rgba(15,23,46,.95);border:1.5px solid rgba(250,204,21,.5);"
             "border-radius:20px;padding:28px 22px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.6)'>"
-            "<div style='font-size:12px;font-weight:700;color:#bae6fd;margin-bottom:6px'>🔥 V5 HUYỀN THOẠI BẤT TỬ · 33 TƯỚNG MỚI</div>"
+            "<div style='font-size:12px;font-weight:700;color:#bae6fd;margin-bottom:6px'>🔥 V6.2 KHO BÁU GAME CŨ · 73 TƯỚNG · FULL ĐỒ CAM+3</div>"
             "<h1 style='margin:0 0 8px;font-size:24px;color:#fde047'>⚔️ LOL TRUYỀN KỲ ONLINE</h1>"
             f"<div style='font-size:13px;color:{st_color};font-weight:700;margin-bottom:22px'>● Máy chủ: {status_txt}</div>"
             "<a href='/pay' style='display:block;padding:13px;margin-bottom:10px;border-radius:12px;"
@@ -491,6 +543,8 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             return self._handle_ws_game()
         if path == "/server_apk.xml":
             return self._handle_server_xml(parsed)
+        if path.startswith("/patch/") and self._serve_patch_static(path):
+            return
         return self._proxy_http()
 
     def do_POST(self):
@@ -505,6 +559,8 @@ class UnifiedHandler(BaseHTTPRequestHandler):
             return self._handle_health()
         if path == "/server_apk.xml":
             return self._handle_server_xml(parsed)
+        if path.startswith("/patch/") and self._serve_patch_static(path):
+            return
         return self._proxy_http()
 
     def do_OPTIONS(self):
